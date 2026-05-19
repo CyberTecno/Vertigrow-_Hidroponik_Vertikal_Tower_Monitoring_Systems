@@ -110,20 +110,52 @@ export async function apiGetBoxes(): Promise<Box[]> {
   if (!snapshot.exists()) return [];
   
   const boxes: Box[] = [];
+  const promises: Promise<void>[] = [];
+  
   snapshot.forEach((childSnapshot) => {
-    boxes.push({
-      ...childSnapshot.val(),
-      id: childSnapshot.key,
+    const boxVal = childSnapshot.val();
+    const boxId = childSnapshot.key as string;
+    
+    const promise = get(ref(db, `devices/${boxVal.device_id}/latest`)).then((deviceSnapshot) => {
+      const latest = deviceSnapshot.exists() ? deviceSnapshot.val() : null;
+      boxes.push({
+        ...boxVal,
+        id: boxId,
+        devices: [
+          {
+            id: boxVal.device_id,
+            device_id: boxVal.device_id,
+            latest: latest
+          }
+        ]
+      });
     });
+    promises.push(promise);
   });
   
+  await Promise.all(promises);
   return boxes;
 }
 
 export async function apiGetBox(id: string | number): Promise<Box> {
   const snapshot = await get(ref(db, `boxes/${id}`));
   if (!snapshot.exists()) throw new Error("Box not found");
-  return { ...snapshot.val(), id: snapshot.key };
+  const boxVal = snapshot.val();
+  
+  const deviceSnapshot = await get(ref(db, `devices/${boxVal.device_id}/latest`));
+  const latest = deviceSnapshot.exists() ? deviceSnapshot.val() : null;
+  
+  return {
+    ...boxVal,
+    id: snapshot.key as string,
+    devices: [
+      {
+        id: boxVal.device_id,
+        device_id: boxVal.device_id,
+        latest: latest
+      }
+    ]
+  };
 }
 
 export async function apiCreateBox(payload: BoxCreatePayload): Promise<Box> {
