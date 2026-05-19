@@ -40,7 +40,7 @@ export function DashboardOverview() {
   const activeBoxCount = boxes.length;
   const activeAlertCount = alerts.length;
 
-  const handleResolveAlert = async (alertId: number) => {
+  const handleResolveAlert = async (alertId: string | number) => {
     try {
       await apiResolveAlert(alertId);
       setAlerts((prev) => prev.filter((a) => a.id !== alertId));

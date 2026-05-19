@@ -26,7 +26,7 @@ export function PlantsListPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [modalState, setModalState] = useState<
-    { mode: "create" } | { mode: "edit"; boxId: number } | null
+    { mode: "create" } | { mode: "edit"; boxId: string | number } | null
   >(null);
   const [modalLoading, setModalLoading] = useState(false);
   const [modalError, setModalError] = useState("");
@@ -56,7 +56,7 @@ export function PlantsListPage() {
     setModalError("");
     setModalState({ mode: "create" });
   };
-  const openEditModal = (boxId: number) => {
+  const openEditModal = (boxId: string | number) => {
     setModalError("");
     setModalState({ mode: "edit", boxId });
   };

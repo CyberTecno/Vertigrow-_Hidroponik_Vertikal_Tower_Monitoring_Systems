@@ -9,7 +9,8 @@ import {
   type ReactNode,
 } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { getAccessToken, clearTokens, apiLogout } from "./api";
+import { onAuthStateChanged, signOut } from "firebase/auth";
+import { auth } from "./firebase";
 
 interface AuthContextType {
   isAuthenticated: boolean;
@@ -36,9 +37,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Check token on mount
   useEffect(() => {
-    const token = getAccessToken();
-    setIsAuthenticated(!!token);
-    setIsLoading(false);
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setIsAuthenticated(!!user);
+      setIsLoading(false);
+    });
+    return () => unsubscribe();
   }, []);
 
   // Redirect logic
@@ -56,10 +59,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
-      await apiLogout();
-    } catch {
-      // Even if API call fails, clear local tokens
-      clearTokens();
+      await signOut(auth);
+    } catch (err) {
+      console.error("Logout failed", err);
     }
     setIsAuthenticated(false);
     router.push("/auth/sign-in");

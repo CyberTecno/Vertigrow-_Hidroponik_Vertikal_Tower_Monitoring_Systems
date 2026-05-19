@@ -17,7 +17,7 @@ export interface LoginPayload {
 }
 
 export interface User {
-  id: number;
+  id: string | number;
   email: string;
   full_name: string;
   avatar_url: string | null;
@@ -46,13 +46,13 @@ export interface DeviceData {
 }
 
 export interface Device {
-  id: number;
+  id: string | number;
   device_id: string;
   latest: DeviceData | null;
 }
 
 export interface Box {
-  id: number;
+  id: string | number;
   name: string;
   device_id: string;
   image_url: string | null;
@@ -93,7 +93,7 @@ export interface DeviceHistoryEntry {
 export type AlertType = "ph_low" | "ph_high" | "tds_low" | "tds_high";
 
 export interface Alert {
-  id: number;
+  id: string | number;
   device_id: string;
   alert_type: AlertType;
   value: number;

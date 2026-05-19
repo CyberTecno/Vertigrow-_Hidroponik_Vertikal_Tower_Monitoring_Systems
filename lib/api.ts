@@ -1,3 +1,30 @@
+import { auth, db, storage } from "./firebase";
+import {
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+} from "firebase/auth";
+import {
+  ref,
+  get,
+  set,
+  push,
+  update,
+  remove,
+  query,
+  orderByChild,
+  equalTo,
+  limitToLast,
+  onValue,
+} from "firebase/database";
+import {
+  ref as storageRef,
+  uploadBytes,
+  getDownloadURL,
+} from "firebase/storage";
 import type {
   AuthTokens,
   LoginPayload,
@@ -8,181 +35,137 @@ import type {
   BoxUpdatePayload,
   Alert,
   DeviceHistoryEntry,
-  ApiError,
 } from "./types";
 
-// ─── Base URL ────────────────────────────────────────────────────────────────
+// ─── Token Helpers (Depreciated but kept for type compatibility) ─────────────
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
-// ─── Token Helpers ───────────────────────────────────────────────────────────
-
-function getAccessToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem("access_token");
+export function getAccessToken(): string | null {
+  return auth.currentUser ? "firebase-token" : null;
 }
 
-function getRefreshToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return localStorage.getItem("refresh_token");
-}
-
-function setTokens(tokens: AuthTokens) {
-  localStorage.setItem("access_token", tokens.access);
-  localStorage.setItem("refresh_token", tokens.refresh);
-}
-
-function clearTokens() {
-  localStorage.removeItem("access_token");
-  localStorage.removeItem("refresh_token");
-}
-
-// ─── Generic Fetch Wrapper ───────────────────────────────────────────────────
-
-async function apiFetch<T>(
-  endpoint: string,
-  options: RequestInit = {}
-): Promise<T> {
-  const token = getAccessToken();
-
-  const headers: Record<string, string> = {
-    ...(options.headers as Record<string, string>),
-  };
-
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  // Only set Content-Type to JSON if body is not FormData
-  if (options.body && !(options.body instanceof FormData)) {
-    headers["Content-Type"] = "application/json";
-  }
-
-  const response = await fetch(`${BASE_URL}${endpoint}`, {
-    ...options,
-    headers,
-  });
-
-  if (!response.ok) {
-    let errorData: ApiError = {};
-    try {
-      errorData = await response.json();
-    } catch {
-      // response wasn't JSON
-    }
-
-    const message =
-      errorData.detail ||
-      errorData.error ||
-      (typeof errorData === "object"
-        ? Object.values(errorData)
-            .flat()
-            .join(", ")
-        : `HTTP ${response.status}`);
-
-    throw new Error(message as string);
-  }
-
-  // Handle 204 No Content
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  return response.json();
+export function clearTokens() {
+  // handled by firebase
 }
 
 // ─── Auth API ────────────────────────────────────────────────────────────────
 
 export async function apiLogin(payload: LoginPayload): Promise<AuthTokens> {
-  const tokens = await apiFetch<AuthTokens>("/api/auth/login/", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-  setTokens(tokens);
-  return tokens;
+  await signInWithEmailAndPassword(auth, payload.email, payload.password);
+  return { access: "token", refresh: "token" };
 }
 
-export async function apiGoogleLogin(idToken: string): Promise<AuthTokens> {
-  const tokens = await apiFetch<AuthTokens>("/api/auth/google/", {
-    method: "POST",
-    body: JSON.stringify({ id_token: idToken }),
-  });
-  setTokens(tokens);
-  return tokens;
+export async function apiGoogleLogin(idToken?: string): Promise<AuthTokens> {
+  const provider = new GoogleAuthProvider();
+  await signInWithPopup(auth, provider);
+  return { access: "token", refresh: "token" };
 }
 
 export async function apiRegister(
   payload: RegisterPayload
 ): Promise<Record<string, unknown>> {
-  return apiFetch<Record<string, unknown>>("/api/auth/register/", {
-    method: "POST",
-    body: JSON.stringify(payload),
+  const userCredential = await createUserWithEmailAndPassword(
+    auth,
+    payload.email,
+    payload.password
+  );
+  await updateProfile(userCredential.user, {
+    displayName: payload.full_name,
   });
+  
+  await set(ref(db, `users/${userCredential.user.uid}`), {
+    email: payload.email,
+    full_name: payload.full_name,
+    created_at: new Date().toISOString(),
+  });
+  
+  return { success: true };
 }
 
 export async function apiLogout(): Promise<void> {
-  const refresh = getRefreshToken();
-  try {
-    await apiFetch<void>("/api/auth/logout/", {
-      method: "POST",
-      body: JSON.stringify({ refresh }),
-    });
-  } finally {
-    clearTokens();
-  }
+  await signOut(auth);
 }
 
 export async function apiGetMe(): Promise<User> {
-  return apiFetch<User>("/api/auth/me/");
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error("Not authenticated");
+  
+  return {
+    id: currentUser.uid,
+    email: currentUser.email || "",
+    full_name: currentUser.displayName || "",
+    avatar_url: currentUser.photoURL,
+    has_password: currentUser.providerData.some(p => p.providerId === "password"),
+    is_staff: false,
+  };
 }
 
 // ─── Boxes API ───────────────────────────────────────────────────────────────
 
 export async function apiGetBoxes(): Promise<Box[]> {
-  return apiFetch<Box[]>("/api/boxes/");
+  const uid = auth.currentUser?.uid;
+  if (!uid) return [];
+  
+  const boxesRef = query(ref(db, "boxes"), orderByChild("user_id"), equalTo(uid));
+  const snapshot = await get(boxesRef);
+  if (!snapshot.exists()) return [];
+  
+  const boxes: Box[] = [];
+  snapshot.forEach((childSnapshot) => {
+    boxes.push({
+      ...childSnapshot.val(),
+      id: childSnapshot.key,
+    });
+  });
+  
+  return boxes;
 }
 
-export async function apiGetBox(id: number): Promise<Box> {
-  return apiFetch<Box>(`/api/boxes/${id}/`);
+export async function apiGetBox(id: string | number): Promise<Box> {
+  const snapshot = await get(ref(db, `boxes/${id}`));
+  if (!snapshot.exists()) throw new Error("Box not found");
+  return { ...snapshot.val(), id: snapshot.key };
 }
 
 export async function apiCreateBox(payload: BoxCreatePayload): Promise<Box> {
-  return apiFetch<Box>("/api/boxes/", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error("Not authenticated");
+  
+  const newBoxRef = push(ref(db, "boxes"));
+  const newBox = {
+    ...payload,
+    user_id: uid,
+    image_url: null,
+    created_at: new Date().toISOString(),
+    devices: [],
+  };
+  await set(newBoxRef, newBox);
+  return { ...newBox, id: newBoxRef.key as string };
 }
 
 export async function apiUpdateBox(
-  id: number,
+  id: string | number,
   payload: BoxUpdatePayload
 ): Promise<Box> {
-  return apiFetch<Box>(`/api/boxes/${id}/`, {
-    method: "PATCH",
-    body: JSON.stringify(payload),
-  });
+  const boxRef = ref(db, `boxes/${id}`);
+  await update(boxRef, payload);
+  return apiGetBox(id);
 }
 
-export async function apiDeleteBox(id: number): Promise<void> {
-  return apiFetch<void>(`/api/boxes/${id}/`, {
-    method: "DELETE",
-  });
+export async function apiDeleteBox(id: string | number): Promise<void> {
+  await remove(ref(db, `boxes/${id}`));
 }
 
 export async function apiUploadBoxImage(
-  id: number,
+  id: string | number,
   file: File
 ): Promise<{ image_url: string; image_public_id: string }> {
-  const formData = new FormData();
-  formData.append("image", file);
-
-  return apiFetch<{ image_url: string; image_public_id: string }>(
-    `/api/boxes/${id}/upload-image/`,
-    {
-      method: "POST",
-      body: formData,
-    }
-  );
+  const fileRef = storageRef(storage, `boxes/${id}/${file.name}`);
+  await uploadBytes(fileRef, file);
+  const downloadUrl = await getDownloadURL(fileRef);
+  
+  await update(ref(db, `boxes/${id}`), { image_url: downloadUrl });
+  
+  return { image_url: downloadUrl, image_public_id: file.name };
 }
 
 // ─── Device History API ──────────────────────────────────────────────────────
@@ -191,9 +174,19 @@ export async function apiGetDeviceHistory(
   deviceId: string,
   limit = 100
 ): Promise<DeviceHistoryEntry[]> {
-  return apiFetch<DeviceHistoryEntry[]>(
-    `/api/devices/${deviceId}/history/?limit=${limit}`
+  const historyQuery = query(
+    ref(db, `devices/${deviceId}/history`),
+    limitToLast(limit)
   );
+  const snapshot = await get(historyQuery);
+  if (!snapshot.exists()) return [];
+  
+  const history: DeviceHistoryEntry[] = [];
+  snapshot.forEach((child) => {
+    history.push(child.val());
+  });
+  
+  return history.reverse();
 }
 
 // ─── Alerts API ──────────────────────────────────────────────────────────────
@@ -202,35 +195,71 @@ export async function apiGetAlerts(params?: {
   resolved?: boolean;
   device_id?: string;
 }): Promise<Alert[]> {
-  const searchParams = new URLSearchParams();
+  const uid = auth.currentUser?.uid;
+  if (!uid) return [];
+
+  const alertsRef = ref(db, "alerts");
+  const snapshot = await get(alertsRef);
+  if (!snapshot.exists()) return [];
+  
+  let alerts: Alert[] = [];
+  snapshot.forEach((child) => {
+    alerts.push({ ...child.val(), id: child.key });
+  });
+  
+  // Basic filtering in memory since RTDB doesn't support multi-field querying easily
   if (params?.resolved !== undefined) {
-    searchParams.set("resolved", String(params.resolved));
+    alerts = alerts.filter(a => a.is_resolved === params.resolved);
   }
   if (params?.device_id) {
-    searchParams.set("device_id", params.device_id);
+    alerts = alerts.filter(a => a.device_id === params.device_id);
   }
-  const qs = searchParams.toString();
-  return apiFetch<Alert[]>(`/api/alerts/${qs ? `?${qs}` : ""}`);
+  
+  return alerts;
 }
 
-export async function apiResolveAlert(id: number): Promise<Alert> {
-  return apiFetch<Alert>(`/api/alerts/${id}/resolve/`, {
-    method: "PATCH",
+export async function apiResolveAlert(id: string | number): Promise<Alert> {
+  const alertRef = ref(db, `alerts/${id}`);
+  await update(alertRef, {
+    is_resolved: true,
+    resolved_at: new Date().toISOString()
   });
+  const snapshot = await get(alertRef);
+  return { ...snapshot.val(), id: snapshot.key };
 }
 
 // ─── WebSocket ───────────────────────────────────────────────────────────────
 
-export function createDeviceWebSocket(deviceId: string): WebSocket | null {
-  const token = getAccessToken();
-  if (!token) return null;
+export function createDeviceWebSocket(deviceId: string): any {
+  // Membungkus Firebase realtime listener agar bertingkah layaknya WebSocket asli
+  const ws = {
+    onmessage: null as any,
+    onclose: null as any,
+    onerror: null as any,
+    close: () => {},
+    unsubscribe: null as any,
+  };
 
-  const wsBase = BASE_URL.replace(/^http/, "ws");
-  return new WebSocket(
-    `${wsBase}/ws/device/${deviceId}/?token=${token}`
-  );
+  const sensorRef = ref(db, `devices/${deviceId}/latest`);
+  const unsubSensor = onValue(sensorRef, (snapshot) => {
+    if (snapshot.exists()) {
+      const data = snapshot.val();
+      
+      // ESP32 Data: TDS, pH, Water Level
+      if (data.tds !== undefined && ws.onmessage) {
+        ws.onmessage({ data: JSON.stringify({ type: "sensor", sensor_type: "tds", value: data.tds }) });
+      }
+      if (data.ph !== undefined && ws.onmessage) {
+        ws.onmessage({ data: JSON.stringify({ type: "sensor", sensor_type: "ph", value: data.ph }) });
+      }
+      if (data.water_level !== undefined && ws.onmessage) {
+        ws.onmessage({ data: JSON.stringify({ type: "sensor", sensor_type: "waterlevel", value: data.water_level }) });
+      }
+    }
+  });
+
+  ws.unsubscribe = unsubSensor;
+  ws.close = () => { unsubSensor(); };
+
+  return ws;
 }
-
-// ─── Re-exports ──────────────────────────────────────────────────────────────
-
-export { getAccessToken, clearTokens };
