@@ -9,9 +9,9 @@ export default function DetailTanamanDynamicPage({
   params: Promise<{ id: string }>;
 }) {
   const resolvedParams = use(params);
-  const boxId = parseInt(resolvedParams.id, 10);
+  const boxId = resolvedParams.id;
 
-  if (isNaN(boxId)) {
+  if (!boxId) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-surface">
         <p className="text-lg text-primary/60">ID tanaman tidak valid.</p>

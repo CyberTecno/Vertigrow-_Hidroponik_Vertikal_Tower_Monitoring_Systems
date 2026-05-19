@@ -28,7 +28,7 @@ import type { Box, DeviceHistoryEntry, PlantType, FertilizerAmount, WsMessage } 
 import { useRouter } from "next/navigation";
 
 interface PlantDetailPageProps {
-  boxId: number;
+  boxId: string | number;
 }
 
 export function PlantDetailPage({ boxId }: PlantDetailPageProps) {
