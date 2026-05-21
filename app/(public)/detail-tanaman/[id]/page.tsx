@@ -1,15 +1,13 @@
 "use client";
 
-import { use } from "react";
 import { PlantDetailPage } from "@/components/dashboard/plant-detail";
 
 export default function DetailTanamanDynamicPage({
   params,
 }: {
-  params: Promise<{ id: string }>;
+  params: { id: string };
 }) {
-  const resolvedParams = use(params);
-  const boxId = resolvedParams.id;
+  const boxId = params.id;
 
   if (!boxId) {
     return (
@@ -21,3 +19,4 @@ export default function DetailTanamanDynamicPage({
 
   return <PlantDetailPage boxId={boxId} />;
 }
+
